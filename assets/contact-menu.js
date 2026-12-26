@@ -108,6 +108,80 @@
     });
   }
 
+  function postText(email, message) {
+    return fetch("https://formsubmit.co/ajax/topoflat.pro@gmail.com", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        email: email,
+        message: message,
+        _replyto: email,
+        _subject: "TopoFlat \u2014 Contact",
+        _captcha: "false",
+        _template: "box",
+      }),
+    }).then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (data) {
+        var note = String((data && data.message) || "").toLowerCase();
+        var success = data && data.success;
+        if (!response.ok || success === "false" || success === false || note.indexOf("activat") !== -1 || note.indexOf("rate limit") !== -1) {
+          throw new Error("send failed");
+        }
+      });
+    });
+  }
+
+  function hostImages(files) {
+    return Promise.all(files.map(function (file) {
+      var body = new FormData();
+      body.append("file", file, file.name);
+      return fetch("https://tmpfiles.org/api/v1/upload", { method: "POST", body: body })
+        .then(function (response) { return response.json(); })
+        .then(function (data) {
+          var url = data && data.data && data.data.url ? data.data.url : "";
+          return url.replace("https://tmpfiles.org/", "https://tmpfiles.org/dl/");
+        })
+        .catch(function () { return ""; });
+    })).then(function (urls) {
+      return urls.filter(function (url) { return url.indexOf("https://") === 0; });
+    });
+  }
+
+  function postFiles(email, message, files) {
+    var body = new FormData();
+    body.append("email", email);
+    body.append("message", message);
+    body.append("_replyto", email);
+    body.append("_subject", "TopoFlat \u2014 Contact");
+    body.append("_captcha", "false");
+    body.append("_template", "box");
+    body.append("_next", "https://topoflat.com/favicon.png?contact=sent");
+    files.forEach(function (file) { body.append("attachment[]", file, file.name); });
+    return fetch("https://formsubmit.co/topoflat.pro@gmail.com", {
+      method: "POST",
+      headers: { Accept: "text/html, application/json" },
+      body: body,
+    }).then(function (response) {
+      return response.text().then(function (text) {
+        var note = String(text || "").toLowerCase();
+        var redirected = String(response.url || "").indexOf("contact=sent") !== -1;
+        var bad = !response.ok || note.indexOf("rate limit") !== -1 || note.indexOf("activat") !== -1 || note.indexOf("web server") !== -1 || note.indexOf("easy form endpoints") !== -1 || note.indexOf('"success":"false"') !== -1 || note.indexOf('"success": false') !== -1;
+        if (redirected && response.ok) return;
+        if (bad || (note.indexOf("thank") === -1 && note.indexOf("submission") === -1)) throw new Error("send failed");
+      });
+    });
+  }
+
+  function deliver(email, message, files) {
+    if (!files.length) return postText(email, message);
+    return postFiles(email, message, files).catch(function () {
+      return hostImages(files).then(function (urls) {
+        var extra = urls.length ? "\n\nImages:\n" + urls.join("\n") : "";
+        return postText(email, message + extra);
+      });
+    });
+  }
+
   function openModal() {
     if (document.querySelector(".contact-sheet")) return;
     var text = pack();
@@ -227,82 +301,7 @@
       refresh();
       error.hidden = true;
       Promise.all(photos.map(function (photo) { return shrinkImage(photo.file); })).then(function (files) {
-        if (!files.length) {
-          return fetch("https://formsubmit.co/ajax/topoflat.pro@gmail.com", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({
-              email: email.value.trim(),
-              message: message.value.trim(),
-              _replyto: email.value.trim(),
-              _subject: "TopoFlat \u2014 Contact",
-              _captcha: "false",
-              _template: "box",
-            }),
-          }).then(function (response) {
-            return response.json().catch(function () { return null; }).then(function (data) {
-              var note = String((data && data.message) || "").toLowerCase();
-              if (!response.ok || (data && data.success === "false") || note.indexOf("activat") !== -1) throw new Error("send failed");
-            });
-          });
-        }
-        return new Promise(function (resolve, reject) {
-          var frame = document.createElement("iframe");
-          var form = document.createElement("form");
-          frame.name = "tf-mail-" + Date.now();
-          frame.setAttribute("hidden", "hidden");
-          frame.style.cssText = "position:absolute;width:0;height:0;border:0";
-          form.action = "https://formsubmit.co/topoflat.pro@gmail.com";
-          form.method = "POST";
-          form.enctype = "multipart/form-data";
-          form.target = frame.name;
-          form.style.display = "none";
-          function field(name, value) {
-            var input = document.createElement("input");
-            input.type = "hidden";
-            input.name = name;
-            input.value = value;
-            form.appendChild(input);
-          }
-          field("email", email.value.trim());
-          field("message", message.value.trim());
-          field("_replyto", email.value.trim());
-          field("_subject", "TopoFlat \u2014 Contact");
-          field("_captcha", "false");
-          field("_template", "box");
-          files.forEach(function (file) {
-            var input = document.createElement("input");
-            input.type = "file";
-            input.name = "attachment";
-            var transfer = new DataTransfer();
-            transfer.items.add(file);
-            input.files = transfer.files;
-            form.appendChild(input);
-          });
-          var settled = false;
-          var submitted = false;
-          function finish(ok) {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timer);
-            form.remove();
-            frame.remove();
-            if (ok) resolve();
-            else reject(new Error("send failed"));
-          }
-          var timer = setTimeout(function () { finish(false); }, 30000);
-          function submit() {
-            if (submitted) return;
-            submitted = true;
-            frame.onload = function () { finish(true); };
-            form.submit();
-          }
-          frame.onload = submit;
-          document.body.appendChild(form);
-          document.body.appendChild(frame);
-          frame.src = "about:blank";
-          setTimeout(submit, 400);
-        });
+        return deliver(email.value.trim(), message.value.trim(), files);
       }).then(function () {
         email.value = "";
         message.value = "";
